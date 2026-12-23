@@ -1,0 +1,113 @@
+name: tidemark
+
+services:
+  lakekeeper-db:
+    image: postgres:17-bookworm@sha256:8d174ddfb292f26b6ec8d97f55d944ccab547fa8bfe9e4fd3c24afdc819ee423
+    environment:
+      POSTGRES_USER: ${LAKEKEEPER_DB_USER:-postgres}
+      POSTGRES_PASSWORD: ${LAKEKEEPER_DB_PASSWORD:-tidemark_lk_pass}
+      POSTGRES_DB: ${LAKEKEEPER_DB_NAME:-lakekeeper}
+    volumes:
+      - lakekeeper_db_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${LAKEKEEPER_DB_USER:-postgres} -d ${LAKEKEEPER_DB_NAME:-lakekeeper}"]
+      interval: 2s
+      timeout: 5s
+      retries: 20
+      start_period: 5s
+    networks:
+      - tidemark_net
+
+  silo:
+    image: pgsty/silo:RELEASE.2026-09-03T13-18-01Z@sha256:885275e0f42acfdf80304c577d2e46c2c3978a276619d60b9eedd7486f104b30
+    command:
+      - server
+      - /data
+      - --address
+      - ":${SILO_PORT:-39000}"
+      - --console-address
+      - ":9001"
+    environment:
+      MINIO_ROOT_USER: ${SILO_ROOT_USER:-tidemark-silo-user}
+      MINIO_ROOT_PASSWORD: ${SILO_ROOT_PASSWORD:-tidemark-silo-pass}
+      MINIO_REGION_NAME: ${SILO_REGION:-local-01}
+    ports:
+      - "127.0.0.1:${SILO_PORT:-39000}:${SILO_PORT:-39000}"
+      - "127.0.0.1:${SILO_CONSOLE_PORT:-39001}:9001"
+    volumes:
+      - silo_data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "mc alias set health http://127.0.0.1:${SILO_PORT:-39000} ${SILO_ROOT_USER:-tidemark-silo-user} ${SILO_ROOT_PASSWORD:-tidemark-silo-pass} >/dev/null 2>&1 && mc ready health >/dev/null 2>&1"]
+      interval: 2s
+      timeout: 5s
+      retries: 20
+      start_period: 5s
+    networks:
+      tidemark_net:
+        aliases:
+          - silo.localhost
+
+  lakekeeper-migrate:
+    image: quay.io/lakekeeper/catalog:v0.15.1@sha256:ca3487f3b781c2a916f64e9eff3e97709b60bab6f473cdaa065f995d02b15b54
+    command: ["migrate"]
+    restart: "no"
+    environment:
+      LAKEKEEPER__PG_ENCRYPTION_KEY: ${LAKEKEEPER_ENCRYPTION_KEY:-tidemark-synthetic-encryption-key-not-for-prod}
+      LAKEKEEPER__PG_DATABASE_URL_READ: postgresql://${LAKEKEEPER_DB_USER:-postgres}:${LAKEKEEPER_DB_PASSWORD:-tidemark_lk_pass}@lakekeeper-db:5432/${LAKEKEEPER_DB_NAME:-lakekeeper}
+      LAKEKEEPER__PG_DATABASE_URL_WRITE: postgresql://${LAKEKEEPER_DB_USER:-postgres}:${LAKEKEEPER_DB_PASSWORD:-tidemark_lk_pass}@lakekeeper-db:5432/${LAKEKEEPER_DB_NAME:-lakekeeper}
+      RUST_LOG: info
+    depends_on:
+      lakekeeper-db:
+        condition: service_healthy
+    networks:
+      - tidemark_net
+
+  lakekeeper:
+    image: quay.io/lakekeeper/catalog:v0.15.1@sha256:ca3487f3b781c2a916f64e9eff3e97709b60bab6f473cdaa065f995d02b15b54
+    command: ["serve"]
+    environment:
+      LAKEKEEPER__PG_ENCRYPTION_KEY: ${LAKEKEEPER_ENCRYPTION_KEY:-tidemark-synthetic-encryption-key-not-for-prod}
+      LAKEKEEPER__PG_DATABASE_URL_READ: postgresql://${LAKEKEEPER_DB_USER:-postgres}:${LAKEKEEPER_DB_PASSWORD:-tidemark_lk_pass}@lakekeeper-db:5432/${LAKEKEEPER_DB_NAME:-lakekeeper}
+      LAKEKEEPER__PG_DATABASE_URL_WRITE: postgresql://${LAKEKEEPER_DB_USER:-postgres}:${LAKEKEEPER_DB_PASSWORD:-tidemark_lk_pass}@lakekeeper-db:5432/${LAKEKEEPER_DB_NAME:-lakekeeper}
+      RUST_LOG: info
+    ports:
+      - "127.0.0.1:${LAKEKEEPER_PORT:-38181}:8181"
+    depends_on:
+      lakekeeper-migrate:
+        condition: service_completed_successfully
+      lakekeeper-db:
+        condition: service_healthy
+      silo:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "/home/nonroot/lakekeeper", "healthcheck"]
+      interval: 2s
+      timeout: 10s
+      retries: 20
+      start_period: 3s
+    networks:
+      - tidemark_net
+
+
+  nats:
+    image: nats:2.12-alpine@sha256:b270f5e2428354c0335612694d7dd2fb588148e567a5757fdff325ef9c9332e6
+    command: ["-js", "-sd", "/data", "-m", "8222"]
+    ports:
+      - "127.0.0.1:${NATS_PORT:-34222}:4222"
+    volumes:
+      - nats_data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O - http://127.0.0.1:8222/healthz >/dev/null 2>&1"]
+      interval: 2s
+      timeout: 5s
+      retries: 20
+    networks:
+      - tidemark_net
+
+volumes:
+  nats_data:
+  lakekeeper_db_data:
+  silo_data:
+
+networks:
+  tidemark_net:

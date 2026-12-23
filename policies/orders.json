@@ -1,0 +1,6 @@
+{
+  "max_null_percentage": {"amount": 5},
+  "min_value": {"amount": 0, "quantity": 1},
+  "max_value": {"quantity": 1000},
+  "unique_columns": ["order_id"]
+}
