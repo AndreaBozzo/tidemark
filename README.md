@@ -10,7 +10,7 @@ came from. After a crash or a lost reply, tidemark reads that position from the
 table and continues at the next message. There is no other state to keep in step.
 
 **This experiment is finished, and no further work is planned.** Questions and issues
-are welcome. It is not a tool for production: it connects only to the lab in
+are welcome. It is not meant for production. It connects only to the lab in
 this repository: NATS, a Lakekeeper catalog and S3 storage on your machine, with
 fixed test credentials. The first run accepts Lakekeeper's terms of use for you.
 
